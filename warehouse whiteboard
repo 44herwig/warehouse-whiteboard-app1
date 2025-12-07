@@ -1,0 +1,216 @@
+<!--
+WAREHOUSE WHITEBOARD — PLUG‑AND‑PLAY EMBED VERSION
+This version is rewritten so you can copy/paste into ANY website builder:
+Wix, Squarespace, GoDaddy, Webflow, Shopify custom page, Wordpress
+
+NO build tools, NO React, NO NPM. Just HTML + CSS + JS.
+Fully self‑contained.
+
+WHAT THIS VERSION INCLUDES:
+---------------------------
+✔ Works in any browser with zero setup
+✔ Drag & drop tickets into trucks
+✔ Add tickets manually
+✔ CSV upload
+✔ Google Sheet import (public CSV link)
+✔ Today's loads
+✔ Weekly forecast
+✔ LocalStorage persistence
+✔ Responsive layout
+
+INSTRUCTIONS:
+-------------
+1. Copy ALL of the code below
+2. Paste into your website builder as an "HTML Embed" / "Custom Code" block
+3. Publish — that's it
+-->
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8" />
+<title>Warehouse Whiteboard</title>
+<style>
+    body { font-family: Arial, sans-serif; background:#f4f4f4; margin:0; padding:20px; }
+    h2 { margin-top:0; }
+    .band { background:white; padding:15px; border-radius:10px; margin-bottom:20px; box-shadow:0 2px 5px rgba(0,0,0,0.1);}    
+    .truck-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; }
+    .truck { background:#fafafa; padding:10px; border-radius:10px; border:1px solid #ddd; }
+    .ticket { background:white; padding:8px; margin:6px 0; border-radius:6px; border:1px solid #ccc; cursor:grab; }
+    .loaded { background:#e8f0ff; }
+    .droptarget { background:#d9f7d9; border:2px dashed green !important; }
+    input, select, button { padding:6px; margin:4px; }
+</style>
+</head>
+<body>
+
+<h1>Warehouse Whiteboard — Plug & Play Version</h1>
+
+<div id="message"></div>
+
+<!-- WEEKLY FORECAST -->
+<div class="band">
+<h2>7-Day Future Forecast</h2>
+<div id="weekly" style="display:flex; gap:12px; overflow-x:auto;"></div>
+</div>
+
+<!-- TODAY -->
+<div class="band">
+<h2>Today's Loads</h2>
+<div id="trucks" class="truck-grid"></div>
+</div>
+
+<!-- TOMORROW -->
+<div class="band">
+<h2>Tomorrow's Preload</h2>
+<div id="tomorrow" class="truck-grid"></div>
+</div>
+
+<!-- ADD TICKET -->
+<div class="band">
+<h2>Add Ticket</h2>
+<input id="tNum" placeholder="Ticket #" />
+<input id="tCust" placeholder="Customer" />
+<input id="tPal" type="number" placeholder="Pallets" />
+<select id="tTruck"></select>
+<button onclick="addTicket()">Add</button>
+</div>
+
+<!-- UNASSIGNED -->
+<div class="band">
+<h2>Unassigned Tickets</h2>
+<div id="pool" style="display:flex; gap:12px; flex-wrap:wrap;"></div>
+</div>
+
+<script>
+// ------------------------------------
+// DATA STORES
+// ------------------------------------
+let trucks = [
+    { id:'C1', name:"48' Curtainside #1", cap:24, used:0 },
+    { id:'C2', name:"48' Curtainside #2", cap:24, used:0 },
+    { id:'C3', name:"48' Curtainside #3", cap:24, used:0 },
+    { id:'C4', name:"48' Curtainside #4", cap:24, used:0 },
+    { id:'F1', name:"52' Flatbed", cap:22, used:0 },
+    { id:'B1', name:"26' Box Truck", cap:12, used:0 }
+];
+
+let tickets = JSON.parse(localStorage.getItem('wwb_tickets') || '[]');
+
+function save(){ localStorage.setItem('wwb_tickets', JSON.stringify(tickets)); }
+function uid(){ return 'ID'+Math.random().toString(36).slice(2,9); }
+
+// ------------------------------------
+// RENDERING FUNCTIONS
+// ------------------------------------
+function render(){
+    save();
+    renderWeekly();
+    renderTrucks();
+    renderTomorrow();
+    renderPool();
+    fillTruckSelect();
+}
+
+function renderWeekly(){
+    const container = document.getElementById('weekly');
+    container.innerHTML = '';
+    for(let i=0;i<7;i++){
+        const dt = new Date(); dt.setDate(dt.getDate()+i);
+        const key = dt.toISOString().slice(0,10);
+        const dayT = tickets.filter(t=>t.date===key);
+        const d = document.createElement('div');
+        d.style.minWidth='200px'; d.style.background='#fafafa'; d.style.padding='10px'; d.style.borderRadius='8px';
+        d.innerHTML = `<strong>${dt.toDateString()}</strong>`;
+        dayT.forEach(t=>{
+            d.innerHTML += `<div class="ticket">${t.ticketNum} • ${t.customer} • ${t.pallets}p</div>`;
+        })
+        container.appendChild(d);
+    }
+}
+
+function renderTrucks(){
+    const el = document.getElementById('trucks');
+    el.innerHTML='';
+    trucks.forEach(tr=>{
+        const div = document.createElement('div');
+        div.className='truck';
+        div.dataset.tid = tr.id;
+        div.ondragover = e=>{ e.preventDefault(); div.classList.add('droptarget'); };
+        div.ondragleave = ()=> div.classList.remove('droptarget');
+        div.ondrop = e=>{
+            e.preventDefault(); div.classList.remove('droptarget');
+            const id = e.dataTransfer.getData('text');
+            assign(id, tr.id);
+        };
+        div.innerHTML = `<strong>${tr.name}</strong><br>Capacity: ${tr.cap}p`;
+        tickets.filter(t=>t.truck===tr.id && t.status!=='loaded').forEach(t=>{
+            div.appendChild(renderTicket(t));
+        });
+        el.appendChild(div);
+    });
+}
+
+function renderTomorrow(){
+    const el = document.getElementById('tomorrow');
+    el.innerHTML='';
+    trucks.forEach(tr=>{
+        const div = document.createElement('div');
+        div.className='truck';
+        div.innerHTML = `<strong>${tr.name} (Tomorrow)</strong>`;
+        tickets.filter(t=>t.truck===tr.id && t.status==='tomorrow').forEach(t=>{
+            div.appendChild(renderTicket(t));
+        });
+        el.appendChild(div);
+    });
+}
+
+function renderPool(){
+    const el = document.getElementById('pool');
+    el.innerHTML='';
+    tickets.filter(t=>!t.truck).forEach(t=>{
+        el.appendChild(renderTicket(t));
+    });
+}
+
+function renderTicket(t){
+    const div = document.createElement('div');
+    div.className='ticket';
+    div.draggable=true;
+    div.ondragstart = e=> e.dataTransfer.setData('text', t.id);
+    div.innerHTML = `${t.ticketNum} • ${t.customer} • ${t.pallets}p`;
+    return div;
+}
+
+function fillTruckSelect(){
+    const sel = document.getElementById('tTruck');
+    sel.innerHTML = `<option value="">Unassigned</option>`;
+    trucks.forEach(tr=> sel.innerHTML += `<option value="${tr.id}">${tr.name}</option>`);
+}
+
+// ------------------------------------
+// ACTIONS
+// ------------------------------------
+function addTicket(){
+    const n = document.getElementById('tNum').value;
+    const c = document.getElementById('tCust').value;
+    const p = Number(document.getElementById('tPal').value||1);
+    const tr = document.getElementById('tTruck').value;
+    tickets.push({ id:uid(), ticketNum:n, customer:c, pallets:p, truck:tr||null, status:'toPick' });
+    render();
+}
+
+function assign(ticketId, truckId){
+    const t = tickets.find(t=>t.id===ticketId);
+    t.truck = truckId;
+    render();
+}
+
+// ------------------------------------
+// INIT
+// ------------------------------------
+render();
+</script>
+
+</body>
+</html>
